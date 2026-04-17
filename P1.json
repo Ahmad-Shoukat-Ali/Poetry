@@ -1,0 +1,395 @@
+import { useState, useEffect, useRef } from "react";
+
+const STORAGE_KEY = "urdu_poetry_feedback";
+const PREFS_KEY = "urdu_poetry_prefs";
+
+const MOODS = [
+  { id: "ishq", label: "عشق", sub: "Love", color: "#e879a0", bg: "#fff0f6" },
+  { id: "gham", label: "غم", sub: "Sorrow", color: "#6366f1", bg: "#f0f0ff" },
+  { id: "umeed", label: "امید", sub: "Hope", color: "#10b981", bg: "#f0fdf4" },
+  { id: "falsafa", label: "فلسفہ", sub: "Philosophy", color: "#f59e0b", bg: "#fffbeb" },
+  { id: "gussa", label: "غصہ", sub: "Anger", color: "#ef4444", bg: "#fff1f1" },
+  { id: "tajassus", label: "تجسس", sub: "Wonder", color: "#8b5cf6", bg: "#f5f3ff" },
+];
+
+const MOOD_THEMES = {
+  ishq: { gradient: ["#ff6eb4","#ff9a8b"], font: "Georgia", textColor: "#fff", accent: "#ffcce0", bgDesc: "Soft pink bokeh, rose petals blur", audioSugg: "Soft Rahat Fateh Ali Khan instrumental / Lo-fi Sufi" },
+  gham: { gradient: ["#2d2d6b","#4b4b8f"], font: "Georgia", textColor: "#e0e0ff", accent: "#9595d4", bgDesc: "Dark blue rain, misty night city", audioSugg: "Nusrat Fateh Ali Khan slow / Sad tabla beats" },
+  umeed: { gradient: ["#43e97b","#38f9d7"], font: "Georgia", textColor: "#fff", accent: "#d0fff0", bgDesc: "Golden sunrise, soft green fields", audioSugg: "Peaceful flute / Morning nasheeds" },
+  falsafa: { gradient: ["#f7971e","#ffd200"], font: "Georgia", textColor: "#1a1a00", accent: "#fff3b0", bgDesc: "Old parchment, candle light, ink drops", audioSugg: "Classical sitar / Deep Sufi qawwali" },
+  gussa: { gradient: ["#c0392b","#8e0000"], font: "Georgia", textColor: "#fff", accent: "#ff9a9a", bgDesc: "Dark storm, cracked earth, red sky", audioSugg: "Heavy dhol beats / Intense Noha style" },
+  tajassus: { gradient: ["#a18cd1","#fbc2eb"], font: "Georgia", textColor: "#1a0030", accent: "#e8d5ff", bgDesc: "Galaxy, cosmic dust, starry night", audioSugg: "Ethereal synth / Mystical Sufi chants" },
+};
+
+function callClaude(messages, systemPrompt) {
+  return fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 1000,
+      system: systemPrompt,
+      messages,
+    }),
+  }).then(r => r.json()).then(d => d.content?.[0]?.text || "");
+}
+
+function loadStorage(key, def) {
+  try { return JSON.parse(localStorage.getItem(key)) || def; } catch { return def; }
+}
+function saveStorage(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+}
+
+export default function App() {
+  const [poetry, setPoetry] = useState("");
+  const [phase, setPhase] = useState("input"); // input | analyzing | result
+  const [detectedMood, setDetectedMood] = useState(null);
+  const [selectedMood, setSelectedMood] = useState(null);
+  const [overriding, setOverriding] = useState(false);
+  const [result, setResult] = useState(null);
+  const [feedback, setFeedback] = useState(loadStorage(STORAGE_KEY, {}));
+  const [prefs, setPrefs] = useState(loadStorage(PREFS_KEY, { likedStyles: [], dislikedStyles: [], captionTone: [], notes: [] }));
+  const [logs, setLogs] = useState([]);
+  const [tab, setTab] = useState("post");
+  const canvasRef = useRef(null);
+  const [imgUrl, setImgUrl] = useState(null);
+
+  function addLog(msg) { setLogs(l => [...l, msg]); }
+
+  async function analyze() {
+    if (!poetry.trim()) return;
+    setPhase("analyzing");
+    setLogs([]);
+    setResult(null);
+    setImgUrl(null);
+
+    addLog("📖 Reading your poetry...");
+    const moodRes = await callClaude(
+      [{ role: "user", content: `This is Urdu poetry:\n\n${poetry}\n\nIdentify the primary mood from: ishq, gham, umeed, falsafa, gussa, tajassus. Reply with ONLY the mood id, nothing else.` }],
+      "You are an expert in Urdu poetry analysis. Reply with only the mood id."
+    );
+    const mood = MOODS.find(m => moodRes.trim().toLowerCase().includes(m.id)) || MOODS[0];
+    setDetectedMood(mood);
+    setSelectedMood(mood);
+    addLog(`🎭 Mood detected: ${mood.label} (${mood.sub})`);
+
+    addLog("🔍 Researching trending Urdu poetry on Instagram...");
+    const trendRes = await callClaude(
+      [{ role: "user", content: `Based on current Instagram trends for Urdu poetry (mood: ${mood.sub}/${mood.id}), give me:\n1. Top 5 trending content formats right now (reels style, post style)\n2. What visual aesthetics are going viral for this mood\n3. Reel pacing trend (fast cuts? slow cinematic? text reveal?)\n4. What type of captions get most engagement\nBe specific and practical for Instagram 2025.` }],
+      "You are an Instagram growth expert specializing in Urdu poetry content. Give practical, current trend insights."
+    );
+    addLog("📊 Trends analyzed for your mood...");
+
+    addLog("✍️ Generating captions...");
+    const captionRes = await callClaude(
+      [{ role: "user", content: `Write 3 Instagram captions for this Urdu poetry:\n\n${poetry}\n\nMood: ${mood.sub}\nPreferences from past feedback: ${JSON.stringify(prefs)}\n\nRules:\n- Caption 1: Urdu only, emotional, 2-3 lines\n- Caption 2: English + Urdu mix, poetic hook first\n- Caption 3: Short punchy English with 1 Urdu line\n- Each under 150 chars for Instagram\n- Add 2-3 relevant emojis\nFormat as JSON: {"c1":"...","c2":"...","c3":"..."}` }],
+      "You are an Instagram content creator for Urdu poetry. Return only valid JSON."
+    );
+    addLog("🏷️ Building hashtag strategy...");
+    const hashRes = await callClaude(
+      [{ role: "user", content: `Generate Instagram hashtags for Urdu poetry, mood: ${mood.sub}.\nGive:\n- 10 trending Urdu poetry hashtags (high volume)\n- 8 niche Urdu poetry hashtags (low competition)\n- 5 mood-specific hashtags\n- 2 viral challenge hashtags if relevant\nTotal 25 hashtags. Format as JSON: {"trending":[],"niche":[],"mood":[],"viral":[]}` }],
+      "You are an Instagram hashtag strategist. Return only valid JSON."
+    );
+
+    addLog("🎬 Crafting reel concept...");
+    const reelRes = await callClaude(
+      [{ role: "user", content: `Create a viral Instagram Reel script for this Urdu poetry:\n\n${poetry}\n\nMood: ${mood.sub}\nTrend context: ${trendRes}\n\nProvide:\n1. Hook (first 3 seconds) - what appears on screen\n2. Visual sequence (5-7 scenes with timing)\n3. Text overlay timing\n4. Transition style\n5. Suggested trending audio (specific song/style)\n6. End screen CTA\nMake it viral-optimized for Instagram 2025. Format as JSON: {"hook":"","scenes":[],"transitions":"","audio":"","cta":""}` }],
+      "You are a viral Instagram Reel director for Urdu poetry. Return only valid JSON."
+    );
+
+    addLog("🖼️ Designing post visual...");
+
+    let captions, hashtags, reel;
+    try { captions = JSON.parse(captionRes.match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch { captions = { c1: captionRes }; }
+    try { hashtags = JSON.parse(hashRes.match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch { hashtags = {}; }
+    try { reel = JSON.parse(reelRes.match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch { reel = { hook: reelRes }; }
+
+    setResult({ mood, trendInsights: trendRes, captions, hashtags, reel, poetry });
+    setPhase("result");
+    addLog("✅ All done!");
+  }
+
+  useEffect(() => {
+    if (result && canvasRef.current) drawCanvas();
+  }, [result, tab]);
+
+  function drawCanvas() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const m = result.mood;
+    const theme = MOOD_THEMES[m.id];
+    canvas.width = 1080; canvas.height = 1080;
+    const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
+    grad.addColorStop(0, theme.gradient[0]);
+    grad.addColorStop(1, theme.gradient[1]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1080, 1080);
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.fillRect(0, 0, 1080, 1080);
+    // decorative circles
+    ctx.beginPath(); ctx.arc(900, 150, 200, 0, Math.PI*2);
+    ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.fill();
+    ctx.beginPath(); ctx.arc(100, 900, 280, 0, Math.PI*2);
+    ctx.fillStyle = "rgba(255,255,255,0.04)"; ctx.fill();
+    // border
+    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(40, 40, 1000, 1000);
+    // mood label
+    ctx.font = "bold 36px Georgia";
+    ctx.fillStyle = theme.accent;
+    ctx.textAlign = "center";
+    ctx.fillText(m.label + " — " + m.sub, 540, 110);
+    // divider
+    ctx.strokeStyle = "rgba(255,255,255,0.3)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(200, 130); ctx.lineTo(880, 130); ctx.stroke();
+    // poetry text
+    const lines = result.poetry.split("\n").filter(l => l.trim());
+    ctx.font = "52px Georgia";
+    ctx.fillStyle = theme.textColor;
+    ctx.textAlign = "center";
+    ctx.direction = "rtl";
+    const startY = 540 - (lines.length * 70) / 2;
+    lines.slice(0, 8).forEach((line, i) => {
+      ctx.fillText(line.trim(), 540, startY + i * 75);
+    });
+    ctx.direction = "ltr";
+    // bottom signature
+    ctx.font = "28px Georgia";
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.textAlign = "center";
+    ctx.fillText("✦ Urdu Poetry Studio ✦", 540, 1010);
+    setImgUrl(canvas.toDataURL("image/png"));
+  }
+
+  function giveFeedback(type, key, value) {
+    const newF = { ...feedback, [`${type}_${key}`]: value };
+    setFeedback(newF);
+    saveStorage(STORAGE_KEY, newF);
+    const newP = { ...prefs };
+    if (type === "style" && value === "liked") newP.likedStyles = [...(newP.likedStyles||[]), key].slice(-10);
+    if (type === "style" && value === "disliked") newP.dislikedStyles = [...(newP.dislikedStyles||[]), key].slice(-10);
+    setPrefs(newP);
+    saveStorage(PREFS_KEY, newP);
+  }
+
+  function copyText(t) { navigator.clipboard?.writeText(t); }
+
+  function reset() { setPhase("input"); setPoetry(""); setResult(null); setLogs([]); setTab("post"); setImgUrl(null); }
+
+  const allHashtags = result ? [
+    ...(result.hashtags.trending||[]),
+    ...(result.hashtags.niche||[]),
+    ...(result.hashtags.mood||[]),
+    ...(result.hashtags.viral||[])
+  ].join(" ") : "";
+
+  return (
+    <div style={{ fontFamily: "var(--font-sans)", color: "var(--color-text-primary)", maxWidth: 760, margin: "0 auto", padding: "16px 12px" }}>
+      <canvas ref={canvasRef} style={{ display: "none" }} />
+
+      {/* Header */}
+      <div style={{ textAlign: "center", marginBottom: 24 }}>
+        <div style={{ fontSize: 13, color: "var(--color-text-secondary)", letterSpacing: 2, textTransform: "uppercase", marginBottom: 4 }}>Instagram Automation Studio</div>
+        <h1 style={{ fontSize: 26, fontWeight: 500, margin: 0 }}>Urdu Poetry → Instagram</h1>
+        <div style={{ fontSize: 13, color: "var(--color-text-secondary)", marginTop: 4 }}>Paste your poetry. Get viral-ready content.</div>
+      </div>
+
+      {/* Input phase */}
+      {phase === "input" && (
+        <div>
+          <textarea
+            value={poetry}
+            onChange={e => setPoetry(e.target.value)}
+            placeholder={"یہاں اپنی شاعری لکھیں...\n\nPaste your Urdu poetry here"}
+            style={{ width: "100%", minHeight: 180, padding: 16, fontSize: 20, lineHeight: 1.8, direction: "rtl", textAlign: "right", fontFamily: "Georgia, serif", border: "1.5px solid var(--color-border-tertiary)", borderRadius: 12, background: "var(--color-background-secondary)", color: "var(--color-text-primary)", resize: "vertical", boxSizing: "border-box", outline: "none" }}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12 }}>
+            <div style={{ fontSize: 12, color: "var(--color-text-tertiary)" }}>{poetry.length > 0 ? `${poetry.split("\n").filter(l=>l.trim()).length} lines` : "All outputs optimized for Instagram"}</div>
+            <button onClick={analyze} disabled={!poetry.trim()} style={{ background: poetry.trim() ? "#6366f1" : "var(--color-border-tertiary)", color: "#fff", border: "none", borderRadius: 10, padding: "11px 28px", fontSize: 15, fontWeight: 500, cursor: poetry.trim() ? "pointer" : "not-allowed" }}>
+              Generate ✦
+            </button>
+          </div>
+          {Object.keys(prefs.likedStyles||{}).length > 0 && (
+            <div style={{ marginTop: 12, padding: 10, background: "var(--color-background-secondary)", borderRadius: 8, fontSize: 12, color: "var(--color-text-secondary)" }}>
+              🧠 Learning from your {Object.keys(feedback).length} past ratings
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Analyzing */}
+      {phase === "analyzing" && (
+        <div style={{ textAlign: "center", padding: "40px 20px" }}>
+          <div style={{ fontSize: 32, marginBottom: 16 }}>✦</div>
+          <div style={{ fontSize: 16, fontWeight: 500, marginBottom: 20 }}>Processing your poetry...</div>
+          <div style={{ textAlign: "left", maxWidth: 400, margin: "0 auto", background: "var(--color-background-secondary)", borderRadius: 10, padding: 16 }}>
+            {logs.map((l, i) => (
+              <div key={i} style={{ fontSize: 13, color: i === logs.length-1 ? "var(--color-text-primary)" : "var(--color-text-secondary)", padding: "4px 0", borderBottom: i < logs.length-1 ? "1px solid var(--color-border-tertiary)" : "none" }}>{l}</div>
+            ))}
+            {logs.length < 8 && <div style={{ fontSize: 13, color: "var(--color-text-tertiary)" }}>⏳ Working...</div>}
+          </div>
+        </div>
+      )}
+
+      {/* Result */}
+      {phase === "result" && result && (
+        <div>
+          {/* Mood bar */}
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, padding: "10px 14px", background: MOOD_THEMES[result.mood.id].gradient[0] + "22", borderRadius: 10, border: `1.5px solid ${result.mood.color}44` }}>
+            <div style={{ fontSize: 22 }}>{result.mood.label}</div>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 500, color: result.mood.color }}>{result.mood.sub} mood detected</div>
+              <div style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>{MOOD_THEMES[result.mood.id].bgDesc}</div>
+            </div>
+            <button onClick={() => setOverriding(!overriding)} style={{ marginLeft: "auto", fontSize: 12, color: "var(--color-text-secondary)", background: "var(--color-background-secondary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 6, padding: "4px 10px", cursor: "pointer" }}>
+              {overriding ? "Close" : "Override mood"}
+            </button>
+          </div>
+
+          {overriding && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+              {MOODS.map(m => (
+                <button key={m.id} onClick={() => { setSelectedMood(m); setResult(r => ({...r, mood: m})); setTimeout(drawCanvas, 100); setOverriding(false); }}
+                  style={{ padding: "6px 14px", borderRadius: 8, border: `1.5px solid ${m.color}`, background: selectedMood?.id === m.id ? m.bg : "transparent", color: m.color, cursor: "pointer", fontSize: 13 }}>
+                  {m.label} {m.sub}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Tabs */}
+          <div style={{ display: "flex", gap: 6, marginBottom: 16, borderBottom: "1.5px solid var(--color-border-tertiary)", paddingBottom: 0 }}>
+            {["post","reel","captions","hashtags","trends"].map(t => (
+              <button key={t} onClick={() => setTab(t)}
+                style={{ padding: "8px 16px", border: "none", borderBottom: tab === t ? "2.5px solid #6366f1" : "2.5px solid transparent", background: "transparent", color: tab === t ? "#6366f1" : "var(--color-text-secondary)", fontWeight: tab === t ? 500 : 400, cursor: "pointer", fontSize: 14, textTransform: "capitalize" }}>
+                {t === "post" ? "🖼 Post" : t === "reel" ? "🎬 Reel" : t === "captions" ? "✍️ Captions" : t === "hashtags" ? "#️⃣ Hashtags" : "📊 Trends"}
+              </button>
+            ))}
+          </div>
+
+          {/* Post Image Tab */}
+          {tab === "post" && (
+            <div>
+              {imgUrl && (
+                <div style={{ textAlign: "center" }}>
+                  <img src={imgUrl} alt="Post" style={{ width: "100%", maxWidth: 400, borderRadius: 12, border: "1px solid var(--color-border-tertiary)" }} />
+                  <div style={{ marginTop: 10, display: "flex", gap: 8, justifyContent: "center" }}>
+                    <a href={imgUrl} download="urdu_poetry_post.png" style={{ padding: "8px 18px", background: "#6366f1", color: "#fff", borderRadius: 8, textDecoration: "none", fontSize: 13 }}>⬇ Download (1080×1080)</a>
+                    <button onClick={() => giveFeedback("style", result.mood.id + "_post", feedback["style_"+result.mood.id+"_post"] === "liked" ? "" : "liked")} style={{ padding: "8px 14px", border: "1.5px solid var(--color-border-tertiary)", borderRadius: 8, background: feedback["style_"+result.mood.id+"_post"] === "liked" ? "#f0fdf4" : "transparent", cursor: "pointer", fontSize: 13 }}>👍 Like style</button>
+                    <button onClick={() => giveFeedback("style", result.mood.id + "_post", feedback["style_"+result.mood.id+"_post"] === "disliked" ? "" : "disliked")} style={{ padding: "8px 14px", border: "1.5px solid var(--color-border-tertiary)", borderRadius: 8, background: feedback["style_"+result.mood.id+"_post"] === "disliked" ? "#fff1f1" : "transparent", cursor: "pointer", fontSize: 13 }}>👎 Dislike</button>
+                  </div>
+                  <div style={{ marginTop: 8, fontSize: 12, color: "var(--color-text-secondary)" }}>Instagram Square (1:1) · Ready to upload</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Reel Tab */}
+          {tab === "reel" && result.reel && (
+            <div style={{ background: "var(--color-background-secondary)", borderRadius: 12, padding: 16 }}>
+              <div style={{ marginBottom: 14, padding: 12, background: "#1a1a2e", borderRadius: 10, color: "#a0a0ff" }}>
+                <div style={{ fontSize: 11, color: "#6060a0", marginBottom: 4 }}>HOOK — First 3 seconds</div>
+                <div style={{ fontSize: 15 }}>{result.reel.hook}</div>
+              </div>
+              {(result.reel.scenes||[]).map((scene, i) => (
+                <div key={i} style={{ display: "flex", gap: 10, marginBottom: 10, padding: "10px 12px", border: "1px solid var(--color-border-tertiary)", borderRadius: 8 }}>
+                  <div style={{ minWidth: 28, height: 28, background: "#6366f1", color: "#fff", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 500 }}>{i+1}</div>
+                  <div style={{ fontSize: 13, color: "var(--color-text-primary)", lineHeight: 1.6 }}>{typeof scene === "string" ? scene : JSON.stringify(scene)}</div>
+                </div>
+              ))}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
+                <div style={{ padding: 10, background: "var(--color-background-primary)", borderRadius: 8, border: "1px solid var(--color-border-tertiary)" }}>
+                  <div style={{ fontSize: 11, color: "var(--color-text-tertiary)", marginBottom: 4 }}>TRANSITIONS</div>
+                  <div style={{ fontSize: 13 }}>{result.reel.transitions}</div>
+                </div>
+                <div style={{ padding: 10, background: "var(--color-background-primary)", borderRadius: 8, border: "1px solid var(--color-border-tertiary)" }}>
+                  <div style={{ fontSize: 11, color: "var(--color-text-tertiary)", marginBottom: 4 }}>🎵 TRENDING AUDIO</div>
+                  <div style={{ fontSize: 13 }}>{result.reel.audio || MOOD_THEMES[result.mood.id].audioSugg}</div>
+                </div>
+              </div>
+              <div style={{ marginTop: 10, padding: 10, background: "#fff8f0", borderRadius: 8, border: "1px solid #f59e0b44" }}>
+                <div style={{ fontSize: 11, color: "#b45309", marginBottom: 4 }}>END SCREEN CTA</div>
+                <div style={{ fontSize: 13 }}>{result.reel.cta}</div>
+              </div>
+              <div style={{ marginTop: 10, fontSize: 12, color: "var(--color-text-secondary)" }}>Use CapCut or Instagram's editor with these directions. Optimal reel: 15–30s for max reach.</div>
+            </div>
+          )}
+
+          {/* Captions Tab */}
+          {tab === "captions" && result.captions && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {[
+                { key: "c1", label: "Urdu — Emotional", badge: "#6366f1" },
+                { key: "c2", label: "Urdu + English Mix", badge: "#e879a0" },
+                { key: "c3", label: "Short English Punch", badge: "#10b981" },
+              ].map(({ key, label, badge }) => result.captions[key] && (
+                <div key={key} style={{ padding: 14, border: "1.5px solid var(--color-border-tertiary)", borderRadius: 12, background: "var(--color-background-secondary)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <span style={{ fontSize: 11, fontWeight: 500, color: "#fff", background: badge, padding: "2px 8px", borderRadius: 4 }}>{label}</span>
+                    <button onClick={() => copyText(result.captions[key])} style={{ fontSize: 12, color: "var(--color-text-secondary)", background: "var(--color-background-primary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 6, padding: "3px 10px", cursor: "pointer" }}>Copy</button>
+                  </div>
+                  <div style={{ fontSize: 15, lineHeight: 1.7, direction: key === "c1" ? "rtl" : "ltr" }}>{result.captions[key]}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Hashtags Tab */}
+          {tab === "hashtags" && result.hashtags && (
+            <div>
+              {[
+                { key: "trending", label: "Trending — High Volume", color: "#ef4444" },
+                { key: "niche", label: "Niche — Low Competition", color: "#6366f1" },
+                { key: "mood", label: "Mood Specific", color: result.mood.color },
+                { key: "viral", label: "Viral Challenges", color: "#f59e0b" },
+              ].map(({ key, label, color }) => result.hashtags[key]?.length > 0 && (
+                <div key={key} style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 12, fontWeight: 500, color, marginBottom: 6 }}>{label}</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {(result.hashtags[key]||[]).map((h, i) => (
+                      <span key={i} onClick={() => copyText(h)} style={{ padding: "4px 10px", background: color + "18", color, border: `1px solid ${color}44`, borderRadius: 6, fontSize: 12, cursor: "pointer" }}>{h.startsWith("#") ? h : "#"+h}</span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <div style={{ marginTop: 12, padding: 12, background: "var(--color-background-secondary)", borderRadius: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>All hashtags · Instagram max: 30</span>
+                  <button onClick={() => copyText(allHashtags)} style={{ fontSize: 12, color: "#6366f1", background: "#6366f118", border: "1px solid #6366f144", borderRadius: 6, padding: "3px 10px", cursor: "pointer" }}>Copy All</button>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--color-text-tertiary)", lineHeight: 1.8 }}>{allHashtags}</div>
+              </div>
+            </div>
+          )}
+
+          {/* Trends Tab */}
+          {tab === "trends" && (
+            <div style={{ background: "var(--color-background-secondary)", borderRadius: 12, padding: 16 }}>
+              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 10 }}>📊 Live Trend Research for {result.mood.sub} Urdu Poetry</div>
+              <div style={{ fontSize: 13, lineHeight: 1.8, color: "var(--color-text-primary)", whiteSpace: "pre-line" }}>{result.trendInsights}</div>
+              <div style={{ marginTop: 12, padding: 10, background: "var(--color-background-primary)", borderRadius: 8, fontSize: 12, color: "var(--color-text-secondary)" }}>
+                🎵 Suggested audio for this mood: <strong>{MOOD_THEMES[result.mood.id].audioSugg}</strong>
+              </div>
+            </div>
+          )}
+
+          {/* Bottom actions */}
+          <div style={{ display: "flex", gap: 10, marginTop: 20, justifyContent: "center" }}>
+            <button onClick={reset} style={{ padding: "10px 22px", border: "1.5px solid var(--color-border-tertiary)", borderRadius: 10, background: "transparent", color: "var(--color-text-primary)", cursor: "pointer", fontSize: 14 }}>← New Poetry</button>
+            <button onClick={analyze} style={{ padding: "10px 22px", background: "#6366f1", color: "#fff", border: "none", borderRadius: 10, cursor: "pointer", fontSize: 14 }}>↺ Regenerate</button>
+          </div>
+
+          {Object.keys(feedback).length > 0 && (
+            <div style={{ textAlign: "center", marginTop: 12, fontSize: 12, color: "var(--color-text-tertiary)" }}>
+              🧠 System has learned from {Object.keys(feedback).length} of your ratings
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
